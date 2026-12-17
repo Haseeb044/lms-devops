@@ -1,0 +1,52 @@
+# --- Secrets & credentials (never commit) ---
+.secrets/
+*.env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk
+*.pub
+!**/public.pub
+terraform.tfstate*
+*.tfvars
+!terraform.tfvars.example
+*.tfplan
+.terraform/
+.terraform.lock.hcl.bak
+crash.log
+vault_pass*
+*.vault_pass
+.vault_pass
+ansible/inventory.ini
+ansible/inventory.generated.ini
+ansible/inventory/
+ansible/group_vars/all/vault.yml.bak
+k8s/**/secret*.yaml
+k8s/overlays/*/secrets/
+
+# --- Node ---
+node_modules/
+dist/
+coverage/
+.vite/
+npm-debug.log*
+*.tsbuildinfo
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+selenium-tests/reports/
+selenium-tests/.env
+
+# --- Local tooling / scratch ---
+.tmp/
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
