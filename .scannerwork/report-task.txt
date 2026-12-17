@@ -1,6 +1,0 @@
-organization=haseeb044
-projectKey=lms-devops
-serverUrl=https://sonarcloud.io
-dashboardUrl=https://sonarcloud.io/dashboard?id=lms-devops
-ceTaskId=AaKEneC81N6g0T07kIuy
-ceTaskUrl=https://sonarcloud.io/api/ce/task?id=AaKEneC81N6g0T07kIuy
