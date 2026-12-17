@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.options import Options as ChromeOptions
 
 ROOT = Path(__file__).resolve().parent
@@ -63,10 +64,22 @@ def base_url():
 def driver():
     remote_url = os.environ.get("SELENIUM_REMOTE_URL", "").strip()
     options = _chrome_options()
-    if remote_url:
-        drv = webdriver.Remote(command_executor=remote_url, options=options)
-    else:
-        drv = webdriver.Chrome(options=options)
+    # A freshly started Selenium container can reset the first session request while
+    # its node is still initialising, so retry session creation a few times.
+    attempts = 4
+    drv = None
+    for attempt in range(1, attempts + 1):
+        try:
+            if remote_url:
+                drv = webdriver.Remote(command_executor=remote_url, options=options)
+            else:
+                drv = webdriver.Chrome(options=options)
+            break
+        except (WebDriverException, OSError) as exc:
+            if attempt == attempts:
+                raise
+            print(f"Selenium session attempt {attempt} failed ({type(exc).__name__}); retrying...")
+            time.sleep(3)
     drv.set_page_load_timeout(40)
     drv.implicitly_wait(0)
     yield drv

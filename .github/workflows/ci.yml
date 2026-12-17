@@ -138,10 +138,14 @@ jobs:
   # ---------------------------------------------------------------------------
   # 2) SonarQube Cloud analysis + quality gate
   # ---------------------------------------------------------------------------
+  # SonarQube Cloud free plan only exposes the main branch, so the scan + quality
+  # gate run on main pushes. Feature branches (dev/PRs) are covered by lint, unit
+  # tests, Trivy and Selenium.
   sonarqube:
     name: SonarQube Cloud scan & quality gate
     runs-on: ubuntu-latest
     needs: build-test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     timeout-minutes: 15
     steps:
       - name: Checkout (full history for Sonar blame)
@@ -172,32 +176,26 @@ jobs:
           unzip -q /tmp/sonar-scanner.zip -d /tmp
           echo "/tmp/sonar-scanner-${SONAR_SCANNER_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
 
-      - name: Run SonarQube Cloud analysis
+      - name: Run SonarQube Cloud analysis (main branch)
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
-          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "$BRANCH_NAME" = "main" ]; then
-            sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY"
-          else
-            sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.branch.name="$BRANCH_NAME"
-          fi
+          sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY"
 
       - name: Enforce SonarQube Cloud quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
-          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           AUTH_HEADER="Authorization: Basic $(printf '%s:' "$SONAR_TOKEN" | base64 -w0)"
           for i in $(seq 1 36); do
             RESPONSE=$(curl -s -H "$AUTH_HEADER" \
-              "https://sonarcloud.io/api/qualitygates/project_status?projectKey=${SONAR_PROJECT_KEY}&branch=${BRANCH_NAME}")
+              "https://sonarcloud.io/api/qualitygates/project_status?projectKey=${SONAR_PROJECT_KEY}&branch=main")
             STATUS=$(echo "$RESPONSE" | jq -r '.projectStatus.status // "PENDING"')
-            echo "Quality gate status ($BRANCH_NAME): $STATUS"
+            echo "Quality gate status (main): $STATUS"
             if [ "$STATUS" = "OK" ]; then
               echo "$RESPONSE" | jq -r '.projectStatus.conditions[] | "  \(.metricKey): \(.actualValue) [\(.status)]"'
               exit 0
@@ -218,6 +216,8 @@ jobs:
     name: Docker build, Trivy scans & push
     runs-on: ubuntu-latest
     needs: [build-test, sonarqube]
+    # Run when build-test succeeded and the (main-only) Sonar gate passed or was skipped
+    if: ${{ !failure() && !cancelled() && needs.build-test.result == 'success' }}
     timeout-minutes: 25
     steps:
       - name: Checkout
@@ -408,6 +408,18 @@ jobs:
 
       - name: Start standalone Selenium container (headless Chrome)
         run: docker run -d --name selenium --network learnhub-net -p 4444:4444 --shm-size=1g "$SELENIUM_IMAGE"
+
+      - name: Wait for Selenium to be ready
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 45); do
+            READY=$(curl -s http://localhost:4444/wd/hub/status | jq -r '.value.ready // false' 2>/dev/null || echo false)
+            [ "$READY" = "true" ] && break
+            sleep 2
+          done
+          [ "$READY" = "true" ] || { echo "Selenium did not become ready"; docker logs selenium | tail -30; exit 1; }
+          sleep 5
+          echo "Selenium is ready"
 
       - name: Install Python test dependencies
         run: pip install -r selenium-tests/requirements.txt
