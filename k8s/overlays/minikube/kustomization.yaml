@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Single-node minikube overlay. Build with:
+#   kubectl kustomize --load-restrictor LoadRestrictionsNone k8s/overlays/minikube
+resources:
+  - ../../base
+
+# Images are built directly inside minikube's Docker daemon (tag: local).
+# CI/CD updates the running deployments with:
+#   kubectl set image deployment/backend backend=<dockerhub-user>/learnhub-backend:<sha>
+#   kubectl set image deployment/frontend frontend=<dockerhub-user>/learnhub-frontend:<sha>
+images:
+  - name: learnhub-backend
+    newName: learnhub-backend
+    newTag: local
+  - name: learnhub-frontend
+    newName: learnhub-frontend
+    newTag: local
+  - name: postgres
+    newName: postgres
+    newTag: 16.6-alpine
