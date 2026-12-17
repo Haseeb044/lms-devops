@@ -335,7 +335,15 @@ jobs:
           echo "$RUNNING" | grep -q "backend=.*:${IMAGE_TAG}$"
           echo "$RUNNING" | grep -q "frontend=.*:${IMAGE_TAG}$"
           echo "Running image tag matches commit ${IMAGE_TAG}"
-          curl -fsS "http://${EC2_HOST}:30080/healthz" && echo " <- app healthz OK"
+          # The frontend port-forward unit reconnects for a few seconds while the
+          # frontend pod is replaced during the rollout, so poll the health endpoint.
+          HEALTH_OK=0
+          for i in $(seq 1 30); do
+            if curl -fsS "http://${EC2_HOST}:30080/healthz" > /dev/null 2>&1; then HEALTH_OK=1; break; fi
+            sleep 2
+          done
+          [ "$HEALTH_OK" = "1" ] || { echo "Application health endpoint not reachable after deploy"; exit 1; }
+          echo "Application /healthz is OK"
 
       - name: Remove SSH key
         if: always()
