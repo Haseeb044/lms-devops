@@ -1,4 +1,8 @@
-# Trivy ignore file.
-# Every entry here is an accepted risk documented in docs/SECURITY.md.
-# Format: <ID> [exp: YYYY-MM-DD] [statement]
-# (empty until the first scan identifies accepted findings)
+# Accepted risks (each one is explained in docs/SECURITY.md):
+# AWS-0104 - security group allows unrestricted egress; the single host needs outbound
+#            internet access to pull Docker images, Helm charts, apt packages and to reach
+#            GitHub. Inbound is restricted (SSH 22, app 30080, Grafana/Prometheus only from admin IP).
+# AWS-0107 - SSH (22) is open to 0.0.0.0/0 so GitHub-hosted CI runners (dynamic IPs) can
+#            deploy with kubectl over SSH. Key-only auth, IMDSv2 enforced, no password login.
+AWS-0104 exp:2027-06-30 security group egress required for a public single-node demo host
+AWS-0107 exp:2027-06-30 SSH open for GitHub-hosted CI deploy runners (documented tradeoff)

@@ -249,8 +249,13 @@ jobs:
       - name: Trivy image scan - frontend (HIGH/CRITICAL)
         run: trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore --no-progress learnhub-frontend:scan
 
-      - name: Trivy config scan - Terraform, Kubernetes, Dockerfiles (HIGH/CRITICAL)
-        run: trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore --no-progress terraform k8s backend/Dockerfile frontend/Dockerfile
+      - name: Trivy config scan - Terraform, Kubernetes and Dockerfiles (HIGH/CRITICAL)
+        run: |
+          set -euo pipefail
+          trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore terraform
+          trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore k8s
+          trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore backend/Dockerfile
+          trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore frontend/Dockerfile
 
       - name: Login to Docker Hub
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'

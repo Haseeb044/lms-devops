@@ -6,11 +6,19 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-# ---------- Stage 2: minimal runtime ----------
+# ---------- Stage 2: minimal, patched runtime ----------
 FROM node:22.24.0-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
+
+# 1) Patch Debian packages in the pinned base image (security fixes published after the tag).
+# 2) Drop the npm CLI bundled with the Node image: it is never used at runtime and its
+#    dependency tree would otherwise ship unnecessary packages inside the container.
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./

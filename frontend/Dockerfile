@@ -8,10 +8,14 @@ RUN npm ci --no-audit --no-fund && npm cache clean --force
 
 COPY index.html vite.config.js ./
 COPY src ./src
-RUN npm run build && npm prune --omit=dev
+RUN npm run build
 
 # ---------- Stage 2: unprivileged nginx on port 8080 ----------
 FROM nginxinc/nginx-unprivileged:1.31-alpine3.24 AS runtime
+
+# Patch Alpine packages in the pinned base image (security fixes published after the tag)
+USER root
+RUN apk upgrade --no-cache && rm -rf /var/cache/apk/*
 
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /app/dist /usr/share/nginx/html
