@@ -1,0 +1,36 @@
+---
+- name: Download pinned Helm archive (checksum verified)
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
+    dest: "/tmp/helm-v{{ helm_version }}-linux-amd64.tar.gz"
+    checksum: "sha256:https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz.sha256sum"
+    mode: "0644"
+
+- name: Ensure Helm extraction directory exists
+  ansible.builtin.file:
+    path: /tmp/helm-extract
+    state: directory
+    mode: "0755"
+
+- name: Extract Helm archive
+  ansible.builtin.unarchive:
+    src: "/tmp/helm-v{{ helm_version }}-linux-amd64.tar.gz"
+    dest: /tmp/helm-extract
+    remote_src: true
+    creates: "/tmp/helm-extract/linux-amd64/helm"
+
+- name: Install helm binary
+  ansible.builtin.copy:
+    src: "/tmp/helm-extract/linux-amd64/helm"
+    dest: /usr/local/bin/helm
+    remote_src: true
+    mode: "0755"
+
+- name: Read installed helm version
+  ansible.builtin.command: helm version --short
+  register: helm_version_check
+  changed_when: false
+
+- name: Show helm version
+  ansible.builtin.debug:
+    msg: "helm {{ helm_version_check.stdout | trim }}"

@@ -13,7 +13,7 @@
     "seed": "node scripts/seed.js",
     "lint": "eslint .",
     "test": "node --test test/*.test.js",
-    "test:coverage": "node --test --experimental-test-coverage test/*.test.js"
+    "test:coverage": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/*.test.js"
   },
   "dependencies": {
     "bcrypt": "6.0.0",

@@ -1,0 +1,44 @@
+---
+# Non-secret configuration shared by all hosts.
+# Secret values (passwords, JWT secret) live in vault.yml (Ansible Vault).
+
+project_root: /opt/learnhub
+repo_url: https://github.com/Haseeb044/lms-devops.git
+repo_branch: main
+
+kubeconfig_path: /home/ubuntu/.kube/config
+k8s_namespace: learnhub
+monitoring_namespace: monitoring
+
+app_node_port: 30080
+grafana_node_port: 30030
+prometheus_node_port: 30090
+
+# ---------------------------------------------------------------- pinned tools
+docker_pkg_version: "5:29.9.3-1~ubuntu.24.04~noble"
+docker_cli_pkg_version: "5:29.9.3-1~ubuntu.24.04~noble"
+containerd_pkg_version: "2.4.3-1~ubuntu.24.04~noble"
+docker_compose_pkg_version: "5.8.1-1~ubuntu.24.04~noble"
+kubectl_version: "v1.37.4"
+minikube_version: "v1.39.0"
+helm_version: "3.22.2"
+monitoring_chart_version: "96.5.0"
+helm_release_name: "kube-prometheus-stack"
+
+# ---------------------------------------------------------------- minikube
+minikube_driver: docker
+minikube_cpus: 2
+minikube_memory: "5120mb"
+minikube_disk: "18g"
+
+# ---------------------------------------------------------------- seed identities
+# Passwords for these accounts are in vault.yml (never in git).
+seed_admin_name: "LearnHub Admin"
+seed_admin_email: "admin@learnhub.local"
+seed_teacher_name: "Sarah Teacher"
+seed_teacher_email: "teacher@learnhub.local"
+seed_student_name: "Sam Student"
+seed_student_email: "student@learnhub.local"
+
+# ---------------------------------------------------------------- monitoring
+grafana_admin_user: "admin"

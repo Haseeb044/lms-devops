@@ -1,0 +1,23 @@
+---
+# LearnHub - provision the EC2 host and deploy the platform on single-node minikube.
+#
+# Usage:
+#   bash scripts/generate-inventory.sh
+#   ansible-playbook playbook.yml --diff
+#
+# Secrets are stored in group_vars/all/vault.yml (Ansible Vault, encrypted with
+# .secrets/vault_pass.txt which is gitignored). Plaintext secrets never live in git.
+- name: Configure LearnHub host and deploy the platform
+  hosts: learnhub
+  become: true
+  gather_facts: true
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  roles:
+    - common
+    - docker
+    - kubectl
+    - minikube
+    - helm
+    - app
+    - monitoring

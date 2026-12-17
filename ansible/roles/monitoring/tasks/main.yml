@@ -1,0 +1,92 @@
+---
+# Installs the pinned kube-prometheus-stack Helm chart, the backend ServiceMonitor
+# and the LearnHub Grafana dashboard. Dashboards are provisioned through a labeled
+# ConfigMap picked up by the Grafana sidecar.
+- name: Ensure monitoring namespace exists
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl create namespace {{ monitoring_namespace }} --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  become: false
+  register: monitoring_ns
+  changed_when: "'unchanged' not in monitoring_ns.stdout"
+
+- name: Create or update Grafana admin secret (password from Ansible Vault)
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl -n {{ monitoring_namespace }} create secret generic learnhub-grafana-secret \
+      --from-literal=admin-user='{{ grafana_admin_user }}' \
+      --from-literal=admin-password='{{ vault_grafana_admin_password }}' \
+      --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  become: false
+  register: grafana_secret
+  no_log: true
+  changed_when: "'unchanged' not in (grafana_secret.stdout | default(''))"
+
+- name: Add prometheus-community Helm repository
+  ansible.builtin.command: helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+  become: false
+  register: helm_repo_add
+  changed_when: false
+  failed_when: "helm_repo_add.rc != 0 and 'already exists' not in helm_repo_add.stderr"
+
+- name: Update Helm repository index
+  ansible.builtin.command: helm repo update prometheus-community
+  become: false
+  changed_when: false
+
+- name: List installed Helm releases in monitoring namespace
+  ansible.builtin.command: helm list -n {{ monitoring_namespace }} -o json
+  become: false
+  register: helm_releases
+  changed_when: false
+
+- name: Determine whether kube-prometheus-stack must be installed or upgraded
+  ansible.builtin.set_fact:
+    monitoring_release: "{{ helm_releases.stdout | from_json | selectattr('name', 'equalto', helm_release_name) | list }}"
+
+- name: Install or upgrade pinned kube-prometheus-stack
+  ansible.builtin.command: >-
+    helm upgrade --install {{ helm_release_name }} prometheus-community/kube-prometheus-stack
+    --version {{ monitoring_chart_version }}
+    --namespace {{ monitoring_namespace }}
+    -f {{ project_root }}/monitoring/values.yaml
+    --wait --timeout 20m
+  become: false
+  when: >-
+    monitoring_release | length == 0 or
+    (monitoring_release | first).chart != (helm_release_name ~ '-' ~ monitoring_chart_version)
+  changed_when: true
+
+- name: Apply backend ServiceMonitor (scrapes backend /metrics in-cluster)
+  ansible.builtin.command: "kubectl apply -f {{ project_root }}/monitoring/servicemonitor.yaml"
+  become: false
+  register: servicemonitor_apply
+  changed_when: "'unchanged' not in servicemonitor_apply.stdout"
+
+- name: Create or update Grafana dashboard ConfigMap (sidecar provisioned)
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl -n {{ monitoring_namespace }} create configmap learnhub-grafana-dashboard \
+      --from-file=learnhub.json={{ project_root }}/monitoring/dashboards/learnhub.json \
+      --dry-run=client -o yaml \
+      | kubectl label --local -f - grafana_dashboard=1 -o yaml \
+      | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  become: false
+  register: dashboard_cm
+  changed_when: "'unchanged' not in dashboard_cm.stdout"
+
+- name: Wait for Grafana deployment to be ready
+  ansible.builtin.command: kubectl -n {{ monitoring_namespace }} rollout status deployment/{{ helm_release_name }}-grafana --timeout=600s
+  become: false
+  changed_when: false
+
+- name: Wait for Prometheus StatefulSet to be ready
+  ansible.builtin.command: kubectl -n {{ monitoring_namespace }} rollout status statefulset/prometheus-{{ helm_release_name }}-prometheus --timeout=600s
+  become: false
+  changed_when: false

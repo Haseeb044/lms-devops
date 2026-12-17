@@ -1,0 +1,23 @@
+# Scrapes the LearnHub backend /metrics endpoint in-cluster (ClusterIP only).
+# The label release=kube-prometheus-stack matches the Prometheus serviceMonitorSelector.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: learnhub-backend
+  namespace: learnhub
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: learnhub
+    app.kubernetes.io/component: api
+spec:
+  namespaceSelector:
+    matchNames:
+      - learnhub
+  selector:
+    matchLabels:
+      app: backend
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

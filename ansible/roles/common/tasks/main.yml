@@ -1,0 +1,54 @@
+---
+- name: Install base operating system packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - conntrack
+      - socat
+      - git
+      - jq
+      - apt-transport-https
+      - unzip
+      - tar
+      - python3-apt
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Persist required kernel modules
+  ansible.builtin.copy:
+    src: kubernetes-modules.conf
+    dest: /etc/modules-load.d/kubernetes.conf
+    mode: "0644"
+
+- name: Load br_netfilter and overlay modules now
+  ansible.builtin.command: "modprobe {{ item }}"
+  loop:
+    - br_netfilter
+    - overlay
+  changed_when: false
+
+- name: Persist Kubernetes sysctl settings
+  ansible.builtin.copy:
+    src: 99-kubernetes.conf
+    dest: /etc/sysctl.d/99-kubernetes.conf
+    mode: "0644"
+  register: sysctl_file
+
+- name: Apply sysctl settings
+  ansible.builtin.command: sysctl --system
+  when: sysctl_file.changed
+  changed_when: true
+
+- name: Set hostname to learnhub-ec2
+  ansible.builtin.hostname:
+    name: learnhub-ec2
+    use: systemd
+
+- name: Ensure /opt exists
+  ansible.builtin.file:
+    path: /opt
+    state: directory
+    mode: "0755"

@@ -1,0 +1,86 @@
+# kube-prometheus-stack values tuned for a single-node minikube on an 8 GiB EC2 host.
+# Chart version is pinned in ansible/group_vars/all/vars.yml (monitoring_chart_version).
+
+grafana:
+  admin:
+    existingSecret: learnhub-grafana-secret
+    userKey: admin-user
+    passwordKey: admin-password
+  service:
+    type: NodePort
+    nodePort: 30030
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+  defaultDashboardsEnabled: true
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 30090
+  prometheusSpec:
+    retention: 6h
+    scrapeInterval: 15s
+    evaluationInterval: 30s
+    # Select ServiceMonitors carrying label release=kube-prometheus-stack in any namespace
+    serviceMonitorSelectorNilUsesHelmValues: true
+    resources:
+      requests:
+        cpu: 150m
+        memory: 512Mi
+      limits:
+        cpu: 800m
+        memory: 1Gi
+
+alertmanager:
+  enabled: false
+
+# Control-plane and kube-proxy components are not reachable in docker-driver
+# minikube, so their (always-down) targets are disabled.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 48Mi
+    limits:
+      cpu: 100m
+      memory: 160Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 15m
+      memory: 24Mi
+    limits:
+      cpu: 80m
+      memory: 80Mi

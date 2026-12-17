@@ -1,0 +1,4 @@
+# Trivy ignore file.
+# Every entry here is an accepted risk documented in docs/SECURITY.md.
+# Format: <ID> [exp: YYYY-MM-DD] [statement]
+# (empty until the first scan identifies accepted findings)

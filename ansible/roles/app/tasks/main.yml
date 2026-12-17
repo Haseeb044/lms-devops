@@ -1,0 +1,150 @@
+---
+# Deploys LearnHub to minikube:
+#   clone/update repo -> build images (only when git revision changed) -> load images
+#   -> create secrets (from Vault) -> apply Kustomize overlay -> schema -> seed
+- name: Ensure LearnHub repository is present and up to date
+  ansible.builtin.git:
+    repo: "{{ repo_url }}"
+    dest: "{{ project_root }}"
+    version: "{{ repo_branch }}"
+    force: true
+  register: learnhub_repo
+
+- name: Ensure state directory exists
+  ansible.builtin.file:
+    path: /var/lib/learnhub
+    state: directory
+    mode: "0755"
+
+- name: Read deployed image revision marker
+  ansible.builtin.slurp:
+    src: /var/lib/learnhub/images.rev
+  register: images_rev_raw
+  failed_when: false
+
+- name: Decide whether images need to be (re)built
+  ansible.builtin.set_fact:
+    first_image_deploy: "{{ images_rev_raw.content is not defined }}"
+    images_stale: "{{ images_rev_raw.content is not defined or (images_rev_raw.content | b64decode | trim) != learnhub_repo.after }}"
+
+- name: Build images for the current revision
+  ansible.builtin.command: "docker build -t {{ item.name }}:local {{ project_root }}/{{ item.context }}"
+  loop:
+    - { name: learnhub-backend, context: backend }
+    - { name: learnhub-frontend, context: frontend }
+  when: images_stale | bool
+  changed_when: true
+
+- name: Load images into the minikube node
+  ansible.builtin.command: "minikube image load {{ item }}:local"
+  loop:
+    - learnhub-backend
+    - learnhub-frontend
+  become: false
+  when: images_stale | bool
+  changed_when: true
+
+- name: Ensure LearnHub namespace exists
+  ansible.builtin.command: "kubectl apply -f {{ project_root }}/k8s/base/namespace.yaml"
+  become: false
+  register: namespace_apply
+  changed_when: "'unchanged' not in namespace_apply.stdout"
+
+- name: Create or update PostgreSQL secret (values from Ansible Vault)
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl -n {{ k8s_namespace }} create secret generic learnhub-db-secret \
+      --from-literal=POSTGRES_USER='{{ vault_postgres_user }}' \
+      --from-literal=POSTGRES_PASSWORD='{{ vault_postgres_password }}' \
+      --from-literal=POSTGRES_DB='{{ vault_postgres_db }}' \
+      --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  become: false
+  register: db_secret_apply
+  no_log: true
+  changed_when: "'unchanged' not in (db_secret_apply.stdout | default(''))"
+
+- name: Create or update backend secret (Vault values - DB URL, JWT secret, seed passwords)
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl -n {{ k8s_namespace }} create secret generic learnhub-backend-secret \
+      --from-literal=DATABASE_URL='postgres://{{ vault_postgres_user }}:{{ vault_postgres_password }}@db:5432/{{ vault_postgres_db }}' \
+      --from-literal=JWT_SECRET='{{ vault_jwt_secret }}' \
+      --from-literal=SEED_ADMIN_NAME='{{ seed_admin_name }}' \
+      --from-literal=SEED_ADMIN_EMAIL='{{ seed_admin_email }}' \
+      --from-literal=SEED_ADMIN_PASSWORD='{{ vault_seed_admin_password }}' \
+      --from-literal=SEED_TEACHER_NAME='{{ seed_teacher_name }}' \
+      --from-literal=SEED_TEACHER_EMAIL='{{ seed_teacher_email }}' \
+      --from-literal=SEED_TEACHER_PASSWORD='{{ vault_seed_teacher_password }}' \
+      --from-literal=SEED_STUDENT_NAME='{{ seed_student_name }}' \
+      --from-literal=SEED_STUDENT_EMAIL='{{ seed_student_email }}' \
+      --from-literal=SEED_STUDENT_PASSWORD='{{ vault_seed_student_password }}' \
+      --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  become: false
+  register: backend_secret_apply
+  no_log: true
+  changed_when: "'unchanged' not in (backend_secret_apply.stdout | default(''))"
+
+- name: Apply Kubernetes manifests from the Kustomize minikube overlay
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl kustomize --load-restrictor LoadRestrictionsNone k8s/overlays/minikube | kubectl apply -f -
+  args:
+    chdir: "{{ project_root }}"
+    executable: /bin/bash
+  become: false
+  register: kustomize_apply
+  changed_when: "'configured' in kustomize_apply.stdout or 'created' in kustomize_apply.stdout"
+
+- name: Restart app workloads when new images were loaded
+  ansible.builtin.command: kubectl -n {{ k8s_namespace }} rollout restart deployment/backend deployment/frontend
+  become: false
+  when:
+    - images_stale | bool
+    - not (first_image_deploy | bool)
+  changed_when: true
+
+- name: Wait for PostgreSQL rollout
+  ansible.builtin.command: kubectl -n {{ k8s_namespace }} rollout status deployment/db --timeout=300s
+  become: false
+  changed_when: false
+
+- name: Wait for backend rollout
+  ansible.builtin.command: kubectl -n {{ k8s_namespace }} rollout status deployment/backend --timeout=300s
+  become: false
+  changed_when: false
+
+- name: Wait for frontend rollout
+  ansible.builtin.command: kubectl -n {{ k8s_namespace }} rollout status deployment/frontend --timeout=300s
+  become: false
+  changed_when: false
+
+- name: Apply database schema (idempotent SQL from db/init)
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl -n {{ k8s_namespace }} exec -i deploy/db -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < {{ project_root }}/db/init/001_schema.sql 2>&1
+  args:
+    executable: /bin/bash
+  become: false
+  register: schema_apply
+  changed_when: "'already exists' not in (schema_apply.stdout | default(''))"
+
+- name: Seed demo users and sample courses (idempotent script)
+  ansible.builtin.command: kubectl -n {{ k8s_namespace }} exec deploy/backend -- node scripts/seed.js
+  become: false
+  register: seed_run
+  changed_when: false
+
+- name: Show seed result
+  ansible.builtin.debug:
+    msg: "{{ seed_run.stdout | trim }}"
+
+- name: Record deployed image revision
+  ansible.builtin.copy:
+    content: "{{ learnhub_repo.after }}\n"
+    dest: /var/lib/learnhub/images.rev
+    mode: "0644"
+  when: images_stale | bool

@@ -1,0 +1,469 @@
+name: LearnHub CI/CD
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+# One pipeline per ref; a newer push cancels an in-flight run on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: the workflow only reads the repository. The automatic
+# GITHUB_TOKEN is never used to push images or deploy.
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.12"
+  SELENIUM_IMAGE: selenium/standalone-chrome:158.0-20261212
+  TRIVY_VERSION: "0.77.0"
+  SONAR_SCANNER_VERSION: "8.5.0.16571"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Install, lint, unit tests (with a real PostgreSQL 16 service)
+  # ---------------------------------------------------------------------------
+  build-test:
+    name: Install, lint & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_USER: learnhub_ci
+          POSTGRES_PASSWORD: learnhub_ci_password
+          POSTGRES_DB: learnhub_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U learnhub_ci -d learnhub_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint backend
+        working-directory: backend
+        run: npm run lint
+
+      - name: Backend unit tests with coverage
+        working-directory: backend
+        run: |
+          mkdir -p coverage
+          npm run test:coverage
+
+      - name: Backend integration smoke against the PostgreSQL service
+        working-directory: backend
+        env:
+          DATABASE_URL: postgres://learnhub_ci:learnhub_ci_password@127.0.0.1:5432/learnhub_ci
+          JWT_SECRET: ci-only-jwt-secret-not-used-in-production-123456
+          JWT_EXPIRES_IN: 2h
+          BCRYPT_ROUNDS: "4"
+          SEED_ADMIN_EMAIL: admin@ci.local
+          SEED_ADMIN_PASSWORD: CiOnlyPassword123
+          SEED_TEACHER_EMAIL: teacher@ci.local
+          SEED_TEACHER_PASSWORD: CiOnlyPassword123
+          SEED_STUDENT_EMAIL: student@ci.local
+          SEED_STUDENT_PASSWORD: CiOnlyPassword123
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -v "$PWD/../db/init:/sql:ro" -e PGPASSWORD=learnhub_ci_password \
+            postgres:16.6-alpine psql -h 127.0.0.1 -U learnhub_ci -d learnhub_ci -v ON_ERROR_STOP=1 -f /sql/001_schema.sql > /dev/null
+          npm run seed
+          node src/server.js > /tmp/backend-ci.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3000/health/ready > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3000/health/ready
+          curl -sf -X POST http://127.0.0.1:3000/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"teacher@ci.local","password":"CiOnlyPassword123"}' | jq -e '.user.role == "teacher"' > /dev/null
+          echo "Backend integration smoke against PostgreSQL passed"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Frontend unit tests with coverage
+        working-directory: frontend
+        run: npm run test:coverage
+
+      - name: Build frontend production bundle
+        working-directory: frontend
+        run: npm run build
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: |
+            frontend/coverage/lcov.info
+            backend/coverage/lcov.info
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # 2) SonarQube Cloud analysis + quality gate
+  # ---------------------------------------------------------------------------
+  sonarqube:
+    name: SonarQube Cloud scan & quality gate
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (full history for Sonar blame)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download coverage reports
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-reports
+          path: coverage-download
+
+      - name: Prepare coverage files (repo-root relative paths)
+        run: |
+          set -euo pipefail
+          mkdir -p frontend/coverage backend/coverage
+          cp coverage-download/frontend/lcov.info frontend/coverage/lcov.info
+          cp coverage-download/backend/lcov.info backend/coverage/lcov.info
+          sed -i 's#^SF:src/#SF:frontend/src/#' frontend/coverage/lcov.info
+          sed -i 's#^SF:src/#SF:backend/src/#' backend/coverage/lcov.info
+
+      - name: Install pinned SonarScanner CLI
+        run: |
+          set -euo pipefail
+          curl -sSLo /tmp/sonar-scanner.zip \
+            "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_SCANNER_VERSION}-linux-x64.zip"
+          unzip -q /tmp/sonar-scanner.zip -d /tmp
+          echo "/tmp/sonar-scanner-${SONAR_SCANNER_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
+
+      - name: Run SonarQube Cloud analysis
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$BRANCH_NAME" = "main" ]; then
+            sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY"
+          else
+            sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.branch.name="$BRANCH_NAME"
+          fi
+
+      - name: Enforce SonarQube Cloud quality gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ secrets.SONAR_PROJECT_KEY }}
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER="Authorization: Basic $(printf '%s:' "$SONAR_TOKEN" | base64 -w0)"
+          for i in $(seq 1 36); do
+            RESPONSE=$(curl -s -H "$AUTH_HEADER" \
+              "https://sonarcloud.io/api/qualitygates/project_status?projectKey=${SONAR_PROJECT_KEY}&branch=${BRANCH_NAME}")
+            STATUS=$(echo "$RESPONSE" | jq -r '.projectStatus.status // "PENDING"')
+            echo "Quality gate status ($BRANCH_NAME): $STATUS"
+            if [ "$STATUS" = "OK" ]; then
+              echo "$RESPONSE" | jq -r '.projectStatus.conditions[] | "  \(.metricKey): \(.actualValue) [\(.status)]"'
+              exit 0
+            fi
+            if [ "$STATUS" = "ERROR" ]; then
+              echo "$RESPONSE" | jq -r '.projectStatus.conditions[] | select(.status != "OK") | "  FAILED \(.metricKey): actual=\(.actualValue) threshold=\(.errorThreshold)"'
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Quality gate did not complete in time"
+          exit 1
+
+  # ---------------------------------------------------------------------------
+  # 3) Docker build, Trivy image + config scans, push to Docker Hub (main only)
+  # ---------------------------------------------------------------------------
+  docker-build:
+    name: Docker build, Trivy scans & push
+    runs-on: ubuntu-latest
+    needs: [build-test, sonarqube]
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          load: true
+          tags: |
+            learnhub-backend:scan
+            ${{ secrets.DOCKERHUB_USERNAME }}/learnhub-backend:${{ github.sha }}
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          load: true
+          tags: |
+            learnhub-frontend:scan
+            ${{ secrets.DOCKERHUB_USERNAME }}/learnhub-frontend:${{ github.sha }}
+
+      - name: Install pinned Trivy
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o /tmp/trivy.tgz
+          sudo tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy
+          trivy --version
+
+      - name: Trivy image scan - backend (HIGH/CRITICAL)
+        run: trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore --no-progress learnhub-backend:scan
+
+      - name: Trivy image scan - frontend (HIGH/CRITICAL)
+        run: trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore --no-progress learnhub-frontend:scan
+
+      - name: Trivy config scan - Terraform, Kubernetes, Dockerfiles (HIGH/CRITICAL)
+        run: trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore --no-progress terraform k8s backend/Dockerfile frontend/Dockerfile
+
+      - name: Login to Docker Hub
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push images to Docker Hub (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/learnhub-backend:${{ github.sha }}"
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/learnhub-frontend:${{ github.sha }}"
+
+  # ---------------------------------------------------------------------------
+  # 4) Continuous deployment to EC2 via SSH + kubectl (main only)
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy to EC2 (kubectl set image + rollout)
+    runs-on: ubuntu-latest
+    needs: docker-build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    timeout-minutes: 20
+    steps:
+      - name: Configure SSH with pinned EC2 host key
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_key && chmod 600 ~/.ssh/ec2_key
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+
+      - name: Update images and wait for rollouts
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/ec2_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o BatchMode=yes "$EC2_USER@$EC2_HOST" bash -s <<REMOTE
+          set -euo pipefail
+          export KUBECONFIG=/home/ubuntu/.kube/config
+          kubectl -n learnhub set image deployment/backend backend=${DOCKERHUB_USERNAME}/learnhub-backend:${IMAGE_TAG}
+          kubectl -n learnhub set image deployment/frontend frontend=${DOCKERHUB_USERNAME}/learnhub-frontend:${IMAGE_TAG}
+          kubectl -n learnhub rollout status deployment/backend --timeout=300s
+          kubectl -n learnhub rollout status deployment/frontend --timeout=300s
+          BACKEND_IMAGE=\$(kubectl -n learnhub get deployment backend -o jsonpath='{.spec.template.spec.containers[0].image}')
+          FRONTEND_IMAGE=\$(kubectl -n learnhub get deployment frontend -o jsonpath='{.spec.template.spec.containers[0].image}')
+          echo "backend image:  \$BACKEND_IMAGE"
+          echo "frontend image: \$FRONTEND_IMAGE"
+          [[ "\$BACKEND_IMAGE" == *":${IMAGE_TAG}" ]] || { echo "backend image tag mismatch"; exit 1; }
+          [[ "\$FRONTEND_IMAGE" == *":${IMAGE_TAG}" ]] || { echo "frontend image tag mismatch"; exit 1; }
+          REMOTE
+
+      - name: Confirm running image tag matches commit SHA
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          RUNNING=$(ssh -i ~/.ssh/ec2_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o BatchMode=yes \
+            "$EC2_USER@$EC2_HOST" "KUBECONFIG=/home/ubuntu/.kube/config kubectl -n learnhub get deployment backend frontend -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{\"\\n\"}{end}'")
+          echo "$RUNNING"
+          echo "$RUNNING" | grep -q "backend=.*:${IMAGE_TAG}$"
+          echo "$RUNNING" | grep -q "frontend=.*:${IMAGE_TAG}$"
+          echo "Running image tag matches commit ${IMAGE_TAG}"
+          curl -fsS "http://${EC2_HOST}:30080/healthz" && echo " <- app healthz OK"
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/ec2_key
+
+  # ---------------------------------------------------------------------------
+  # 5a) Selenium E2E against the Compose stack (dev and pull requests)
+  # ---------------------------------------------------------------------------
+  selenium-compose:
+    name: Selenium E2E (Compose - dev & PRs)
+    runs-on: ubuntu-latest
+    needs: build-test
+    if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: selenium-tests/requirements.txt
+
+      - name: Write CI .env for docker compose
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD }}
+          SEED_TEACHER_PASSWORD: ${{ secrets.SEED_TEACHER_PASSWORD }}
+          SEED_STUDENT_PASSWORD: ${{ secrets.SEED_STUDENT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > .env <<EOF
+          NODE_ENV=production
+          PORT=3000
+          APP_PORT=8080
+          POSTGRES_USER=learnhub
+          POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+          POSTGRES_DB=learnhub
+          DATABASE_URL=postgres://learnhub:${POSTGRES_PASSWORD}@db:5432/learnhub
+          JWT_SECRET=${JWT_SECRET}
+          JWT_EXPIRES_IN=2h
+          BCRYPT_ROUNDS=10
+          SEED_ADMIN_NAME=LearnHub Admin
+          SEED_ADMIN_EMAIL=admin@learnhub.local
+          SEED_ADMIN_PASSWORD=${SEED_ADMIN_PASSWORD}
+          SEED_TEACHER_NAME=Sarah Teacher
+          SEED_TEACHER_EMAIL=teacher@learnhub.local
+          SEED_TEACHER_PASSWORD=${SEED_TEACHER_PASSWORD}
+          SEED_STUDENT_NAME=Sam Student
+          SEED_STUDENT_EMAIL=student@learnhub.local
+          SEED_STUDENT_PASSWORD=${SEED_STUDENT_PASSWORD}
+          LOGIN_RATE_LIMIT_MAX=100
+          REGISTER_RATE_LIMIT_MAX=50
+          EOF
+          chmod 600 .env
+
+      - name: Start Compose stack
+        run: |
+          set -euo pipefail
+          docker compose up -d --build
+          for i in $(seq 1 60); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/healthz || true)" = "200" ] && break
+            sleep 2
+          done
+          docker compose ps
+          curl -fsS http://localhost:8080/healthz
+
+      - name: Start standalone Selenium container (headless Chrome)
+        run: docker run -d --name selenium --network learnhub-net -p 4444:4444 --shm-size=1g "$SELENIUM_IMAGE"
+
+      - name: Install Python test dependencies
+        run: pip install -r selenium-tests/requirements.txt
+
+      - name: Run Selenium suite against Compose
+        working-directory: selenium-tests
+        env:
+          BASE_URL: http://frontend:8080
+          SELENIUM_REMOTE_URL: http://localhost:4444
+          SEED_ADMIN_EMAIL: admin@learnhub.local
+          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD }}
+          SEED_TEACHER_EMAIL: teacher@learnhub.local
+          SEED_TEACHER_PASSWORD: ${{ secrets.SEED_TEACHER_PASSWORD }}
+          SEED_STUDENT_EMAIL: student@learnhub.local
+          SEED_STUDENT_PASSWORD: ${{ secrets.SEED_STUDENT_PASSWORD }}
+        run: pytest -v
+
+      - name: Show Compose logs on failure
+        if: failure()
+        run: docker compose logs --tail=80
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose down -v
+
+  # ---------------------------------------------------------------------------
+  # 5b) Selenium E2E against the EC2 deployment (main only)
+  # ---------------------------------------------------------------------------
+  selenium-ec2:
+    name: Selenium E2E (EC2 - main)
+    runs-on: ubuntu-latest
+    needs: deploy
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: selenium-tests/requirements.txt
+
+      - name: Start standalone Selenium container (headless Chrome)
+        run: docker run -d --name selenium -p 4444:4444 --shm-size=1g "$SELENIUM_IMAGE"
+
+      - name: Wait for Selenium to be ready
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 40); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4444/wd/hub/status || true)" = "200" ] && break
+            sleep 2
+          done
+          curl -fsS http://localhost:4444/wd/hub/status > /dev/null
+
+      - name: Install Python test dependencies
+        run: pip install -r selenium-tests/requirements.txt
+
+      - name: Run Selenium suite against EC2
+        working-directory: selenium-tests
+        env:
+          BASE_URL: http://${{ secrets.EC2_HOST }}:30080
+          SELENIUM_REMOTE_URL: http://localhost:4444
+          SEED_ADMIN_EMAIL: admin@learnhub.local
+          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD }}
+          SEED_TEACHER_EMAIL: teacher@learnhub.local
+          SEED_TEACHER_PASSWORD: ${{ secrets.SEED_TEACHER_PASSWORD }}
+          SEED_STUDENT_EMAIL: student@learnhub.local
+          SEED_STUDENT_PASSWORD: ${{ secrets.SEED_STUDENT_PASSWORD }}
+        run: pytest -v
