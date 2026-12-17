@@ -1,0 +1,12 @@
+---
+- name: Restart grafana port-forward
+  ansible.builtin.systemd:
+    name: learnhub-portforward-grafana.service
+    state: restarted
+    daemon_reload: true
+
+- name: Restart prometheus port-forward
+  ansible.builtin.systemd:
+    name: learnhub-portforward-prometheus.service
+    state: restarted
+    daemon_reload: true

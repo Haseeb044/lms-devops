@@ -148,3 +148,35 @@
     dest: /var/lib/learnhub/images.rev
     mode: "0644"
   when: images_stale | bool
+
+# minikube's docker driver keeps NodePorts inside the minikube container network.
+# A small systemd-managed kubectl port-forward exposes the frontend NodePort on
+# the EC2 host so the public security-group rule (30080) reaches the app.
+- name: Install systemd unit that exposes the frontend NodePort on the host
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/learnhub-portforward-frontend.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=LearnHub port-forward frontend NodePort {{ app_node_port }} -> svc/frontend:8080
+      After=network-online.target docker.service
+      Wants=network-online.target
+
+      [Service]
+      User=ubuntu
+      Environment=KUBECONFIG={{ kubeconfig_path }}
+      ExecStart=/usr/local/bin/kubectl -n {{ k8s_namespace }} port-forward --address 0.0.0.0 svc/frontend {{ app_node_port }}:8080
+      Restart=always
+      RestartSec=3
+      LimitNOFILE=65536
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart frontend port-forward
+
+- name: Ensure frontend port-forward service is enabled and running
+  ansible.builtin.systemd:
+    name: learnhub-portforward-frontend.service
+    enabled: true
+    state: started
+    daemon_reload: true

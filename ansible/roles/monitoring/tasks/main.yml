@@ -90,3 +90,64 @@
   ansible.builtin.command: kubectl -n {{ monitoring_namespace }} rollout status statefulset/prometheus-{{ helm_release_name }}-prometheus --timeout=600s
   become: false
   changed_when: false
+
+# Expose the Grafana and Prometheus NodePorts on the EC2 host (minikube's docker
+# driver keeps NodePorts inside the minikube container network). Access to these
+# ports is restricted to the admin IP by the AWS security group.
+- name: Install systemd unit that exposes Grafana on the host (30030)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/learnhub-portforward-grafana.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=LearnHub port-forward Grafana NodePort {{ grafana_node_port }} -> svc/{{ helm_release_name }}-grafana:80
+      After=network-online.target docker.service
+      Wants=network-online.target
+
+      [Service]
+      User=ubuntu
+      Environment=KUBECONFIG={{ kubeconfig_path }}
+      ExecStart=/usr/local/bin/kubectl -n {{ monitoring_namespace }} port-forward --address 0.0.0.0 svc/{{ helm_release_name }}-grafana {{ grafana_node_port }}:80
+      Restart=always
+      RestartSec=3
+      LimitNOFILE=65536
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart grafana port-forward
+
+- name: Ensure Grafana port-forward service is enabled and running
+  ansible.builtin.systemd:
+    name: learnhub-portforward-grafana.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Install systemd unit that exposes Prometheus on the host (30090)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/learnhub-portforward-prometheus.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=LearnHub port-forward Prometheus NodePort {{ prometheus_node_port }} -> svc/{{ helm_release_name }}-prometheus:9090
+      After=network-online.target docker.service
+      Wants=network-online.target
+
+      [Service]
+      User=ubuntu
+      Environment=KUBECONFIG={{ kubeconfig_path }}
+      ExecStart=/usr/local/bin/kubectl -n {{ monitoring_namespace }} port-forward --address 0.0.0.0 svc/{{ helm_release_name }}-prometheus {{ prometheus_node_port }}:9090
+      Restart=always
+      RestartSec=3
+      LimitNOFILE=65536
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart prometheus port-forward
+
+- name: Ensure Prometheus port-forward service is enabled and running
+  ansible.builtin.systemd:
+    name: learnhub-portforward-prometheus.service
+    enabled: true
+    state: started
+    daemon_reload: true

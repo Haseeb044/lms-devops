@@ -1,0 +1,6 @@
+---
+- name: Restart frontend port-forward
+  ansible.builtin.systemd:
+    name: learnhub-portforward-frontend.service
+    state: restarted
+    daemon_reload: true
