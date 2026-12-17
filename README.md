@@ -119,7 +119,10 @@ All commands are run from the repository root (`/mnt/e/Haseeb_DevOps_Project` in
 cd backend && npm ci && npm run lint && npm test && npm run test:coverage
 # frontend
 cd ../frontend && npm ci && npm run lint && npm run test:coverage && npm run build
-# API smoke through nginx (compose stack): see .tmp/api-smoke.sh run in Stage 2
+# API smoke through nginx (compose stack, 100+ assertions):
+bash scripts/api-smoke.sh http://localhost:8080 http://127.0.0.1:3000/metrics
+# API smoke against the EC2 NodePort:
+bash scripts/api-smoke.sh http://47.130.201.31:30080
 ```
 - API: `POST /api/auth/register` (always STUDENT, strict schema), `POST /api/auth/login` (JWT `2h`,
   rate limited), `/api/auth/me`, `/api/profile`, `/api/profile/password`, `/api/courses` (public catalog,
@@ -140,7 +143,7 @@ docker compose ps                # all services healthy
 curl -s http://localhost:8080/api/courses | jq '.courses | length'   # 3 seeded courses
 curl -s http://localhost:8080/metrics -o /dev/null -w '%{http_code}\n'   # 404 (not proxied)
 ```
-- Verified: healthy containers, 102/102 API smoke checks through nginx, `/metrics` not proxied,
+- Verified: healthy containers, 100+ API smoke checks through nginx (scripts/api-smoke.sh), `/metrics` not proxied,
   data persists across `docker compose down && docker compose up -d` (same `learnhub_pgdata` volume).
 - Images: multi-stage, non-root (`node` uid 1000, nginx uid 101), `.dockerignore` in both contexts.
 
