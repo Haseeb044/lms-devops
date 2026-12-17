@@ -159,8 +159,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p frontend/coverage backend/coverage
-          cp coverage-download/frontend/lcov.info frontend/coverage/lcov.info
-          cp coverage-download/backend/lcov.info backend/coverage/lcov.info
+          cp coverage-download/frontend/coverage/lcov.info frontend/coverage/lcov.info
+          cp coverage-download/backend/coverage/lcov.info backend/coverage/lcov.info
           sed -i 's#^SF:src/#SF:frontend/src/#' frontend/coverage/lcov.info
           sed -i 's#^SF:src/#SF:backend/src/#' backend/coverage/lcov.info
 
