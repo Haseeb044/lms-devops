@@ -27,7 +27,8 @@ export function formatScore(score) {
 }
 
 export function validateEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+  // Dot-separated domain labels keep this regex linear (no nested quantifiers)
+  return /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(String(email || '').trim());
 }
 
 export function validatePassword(password) {

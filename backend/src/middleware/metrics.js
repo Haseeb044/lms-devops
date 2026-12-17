@@ -10,7 +10,7 @@ export function metricsMiddleware(metrics) {
       let route = 'unmatched';
       if (req.route) {
         const full = `${req.baseUrl || ''}${req.route.path}`;
-        route = full.length > 1 ? full.replace(/\/+$/, '') : full;
+        route = full.length > 1 && full.endsWith('/') ? full.slice(0, -1) : full;
       } else if (['/metrics', '/health', '/health/ready'].includes(req.path)) {
         route = req.path;
       }

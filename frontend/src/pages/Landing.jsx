@@ -41,7 +41,7 @@ export default function Landing() {
   }
 
   useEffect(() => {
-    loadFeatured();
+    void loadFeatured();
   }, []);
 
   return (
