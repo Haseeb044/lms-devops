@@ -21,7 +21,9 @@
   ansible.builtin.copy:
     src: kubernetes-modules.conf
     dest: /etc/modules-load.d/kubernetes.conf
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
 
 - name: Load br_netfilter and overlay modules now
   ansible.builtin.command: "modprobe {{ item }}"
@@ -34,7 +36,9 @@
   ansible.builtin.copy:
     src: 99-kubernetes.conf
     dest: /etc/sysctl.d/99-kubernetes.conf
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
   register: sysctl_file
 
 - name: Apply sysctl settings
@@ -46,9 +50,3 @@
   ansible.builtin.hostname:
     name: learnhub-ec2
     use: systemd
-
-- name: Ensure /opt exists
-  ansible.builtin.file:
-    path: /opt
-    state: directory
-    mode: "0755"

@@ -4,7 +4,9 @@
     url: "https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/amd64/kubectl"
     dest: /usr/local/bin/kubectl
     checksum: "sha256:https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/amd64/kubectl.sha256"
-    mode: "0755"
+    owner: root
+    group: ubuntu
+    mode: "0750"
 
 - name: Read installed kubectl version
   ansible.builtin.command: kubectl version --client

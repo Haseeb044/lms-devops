@@ -14,7 +14,9 @@
   ansible.builtin.file:
     path: /var/lib/learnhub
     state: directory
-    mode: "0755"
+    owner: root
+    group: root
+    mode: "0750"
 
 - name: Read deployed image revision marker
   ansible.builtin.slurp:
@@ -146,7 +148,9 @@
   ansible.builtin.copy:
     content: "{{ learnhub_repo.after }}\n"
     dest: /var/lib/learnhub/images.rev
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
   when: images_stale | bool
 
 # minikube's docker driver keeps NodePorts inside the minikube container network.
@@ -155,7 +159,9 @@
 - name: Install systemd unit that exposes the frontend NodePort on the host
   ansible.builtin.copy:
     dest: /etc/systemd/system/learnhub-portforward-frontend.service
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
     content: |
       [Unit]
       Description=LearnHub port-forward frontend NodePort {{ app_node_port }} -> svc/frontend:8080

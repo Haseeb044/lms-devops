@@ -8,7 +8,7 @@ STATE_FILE="${TF_STATE_FILE:-$ROOT/terraform/terraform.tfstate}"
 INVENTORY="${INVENTORY_FILE:-$ROOT/ansible/inventory.ini}"
 SSH_KEY="${SSH_KEY_FILE:-$HOME/.ssh/learnhub-ec2}"
 
-if [ ! -f "$STATE_FILE" ]; then
+if [[ ! -f "$STATE_FILE" ]]; then
   echo "ERROR: Terraform state not found at $STATE_FILE. Run terraform apply first." >&2
   exit 1
 fi
@@ -19,7 +19,7 @@ else
   PUBLIC_IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["outputs"]["public_ip"]["value"])' "$STATE_FILE")"
 fi
 
-if [ -z "$PUBLIC_IP" ] || [ "$PUBLIC_IP" = "null" ]; then
+if [[ -z "$PUBLIC_IP" || "$PUBLIC_IP" = "null" ]]; then
   echo "ERROR: public_ip output missing from $STATE_FILE" >&2
   exit 1
 fi

@@ -4,13 +4,17 @@
     url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
     dest: "/tmp/helm-v{{ helm_version }}-linux-amd64.tar.gz"
     checksum: "sha256:https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz.sha256sum"
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0600"
 
 - name: Ensure Helm extraction directory exists
   ansible.builtin.file:
     path: /tmp/helm-extract
     state: directory
-    mode: "0755"
+    owner: root
+    group: root
+    mode: "0700"
 
 - name: Extract Helm archive
   ansible.builtin.unarchive:
@@ -24,7 +28,9 @@
     src: "/tmp/helm-extract/linux-amd64/helm"
     dest: /usr/local/bin/helm
     remote_src: true
-    mode: "0755"
+    owner: root
+    group: ubuntu
+    mode: "0750"
 
 - name: Read installed helm version
   ansible.builtin.command: helm version --short

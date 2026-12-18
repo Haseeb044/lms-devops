@@ -3,13 +3,17 @@
   ansible.builtin.file:
     path: /etc/apt/keyrings
     state: directory
-    mode: "0755"
+    owner: root
+    group: root
+    mode: "0750"
 
 - name: Download Docker's official GPG key
   ansible.builtin.get_url:
     url: https://download.docker.com/linux/ubuntu/gpg
     dest: /etc/apt/keyrings/docker.asc
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
 
 - name: Add Docker apt repository (pinned stable channel)
   ansible.builtin.apt_repository:
@@ -32,7 +36,9 @@
   ansible.builtin.copy:
     src: daemon.json
     dest: /etc/docker/daemon.json
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
   notify: Restart docker
 
 - name: Ensure Docker service is enabled and running

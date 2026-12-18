@@ -12,13 +12,13 @@ ENV_FILE="${ENV_FILE:-$ROOT/.env}"
 NS="learnhub"
 OVERLAY="k8s/overlays/minikube"
 
-if [ ! -f "$ENV_FILE" ]; then
+if [[ ! -f "$ENV_FILE" ]]; then
   echo "ERROR: $ENV_FILE not found. Copy .env.example to .env and fill in real values." >&2
   exit 1
 fi
 
 # Load KEY=value lines (values may contain spaces) without printing them
-while IFS= read -r line || [ -n "$line" ]; do
+while IFS= read -r line || [[ -n "$line" ]]; do
   line="${line%$'\r'}"
   case "$line" in ''|'#'*) continue;; esac
   export "$line"
@@ -78,4 +78,4 @@ kubectl -n "$NS" exec deploy/backend -- node scripts/seed.js
 
 echo "==> Done"
 kubectl -n "$NS" get pods,pvc,svc
-echo "App URL: http://$(minikube ip):30080"
+echo "App URL: http://$(minikube ip):30080"  # NOSONAR - local minikube has no TLS (documented accepted risk AR-4)

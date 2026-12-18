@@ -4,7 +4,11 @@ FROM node:22.24.0-bookworm-slim AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+# --ignore-scripts blocks dependency lifecycle scripts; bcrypt is the only package
+# that needs its install step, so it is rebuilt explicitly (downloads prebuilt binary).
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && npm rebuild bcrypt --no-audit --no-fund \
+    && npm cache clean --force
 
 # ---------- Stage 2: minimal, patched runtime ----------
 FROM node:22.24.0-bookworm-slim AS runtime

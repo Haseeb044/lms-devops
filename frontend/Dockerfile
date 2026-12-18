@@ -4,7 +4,8 @@ FROM node:22.24.0-alpine3.25 AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund && npm cache clean --force
+# --ignore-scripts blocks dependency lifecycle scripts during installation
+RUN npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
 COPY index.html vite.config.js ./
 COPY src ./src

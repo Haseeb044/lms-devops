@@ -69,6 +69,20 @@ describe('api client', () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error.code).toBe('NETWORK_ERROR');
   });
+
+  it('rejects unsafe API paths before calling fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const unsafe of ['//evil.example/steal', 'https://evil.example/x', '/courses/../admin', '']) {
+      await expect(api(unsafe)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts query strings with encoded characters', async () => {
+    vi.stubGlobal('fetch', makeFetchMock([['GET /courses', { courses: [] }]]));
+    await expect(api('/courses?search=Smoke+Course&category=DevOps')).resolves.toEqual({ courses: [] });
+  });
 });
 
 function AuthProbe() {

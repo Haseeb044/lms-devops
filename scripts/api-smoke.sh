@@ -7,14 +7,14 @@ PASS=0
 FAIL=0
 
 check() { # name expected actual
-  if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "PASS  $1 (got $3)"; else FAIL=$((FAIL+1)); echo "FAIL  $1 (expected $2, got $3)"; fi
+  if [[ "$2" = "$3" ]]; then PASS=$((PASS+1)); echo "PASS  $1 (got $3)"; else FAIL=$((FAIL+1)); echo "FAIL  $1 (expected $2, got $3)"; fi
 }
 
 req() { # method path token data -> writes body to /tmp/smoke_body, echoes status
   local method="$1" path="$2" token="${3:-}" data="${4:-}"
   local args=(-s -o /tmp/smoke_body -w '%{http_code}' -X "$method" -H 'Accept: application/json')
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
-  [ -n "$data" ] && args+=(-H 'Content-Type: application/json' -d "$data")
+  [[ -n "$token" ]] && args+=(-H "Authorization: Bearer $token")
+  [[ -n "$data" ]] && args+=(-H 'Content-Type: application/json' -d "$data")
   curl "${args[@]}" "$BASE$path"
 }
 
@@ -22,7 +22,7 @@ jqr() { jq -r "$1" /tmp/smoke_body; }
 
 load_env_file() { # KEY=value lines, values may contain spaces
   local line
-  while IFS= read -r line || [ -n "$line" ]; do
+  while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     case "$line" in ''|'#'*) continue;; esac
     export "$line"
@@ -39,7 +39,7 @@ echo "== LearnHub API smoke against $BASE (run id $RUN) =="
 check "frontend /healthz" 200 "$(req GET /healthz)"
 check "catalog lists seeded courses" 200 "$(req GET /api/courses)"
 SEEDED_COUNT="$(jqr '.courses | length')"
-[ "$SEEDED_COUNT" -ge 3 ] && { PASS=$((PASS+1)); echo "PASS  seeded courses visible ($SEEDED_COUNT)"; } || { FAIL=$((FAIL+1)); echo "FAIL  seeded courses missing ($SEEDED_COUNT)"; }
+[[ "$SEEDED_COUNT" -ge 3 ]] && { PASS=$((PASS+1)); echo "PASS  seeded courses visible ($SEEDED_COUNT)"; } || { FAIL=$((FAIL+1)); echo "FAIL  seeded courses missing ($SEEDED_COUNT)"; }
 req GET /api/courses >/dev/null
 SEED_COURSE_ID="$(jqr '.courses[0].id')"
 req GET /api/courses >/dev/null
@@ -56,7 +56,7 @@ check "signup with role=admin rejected" 400 "$(req POST /api/auth/register '' "{
 check "duplicate email rejected" 409 "$(req POST /api/auth/register '' "{\"name\":\"Dup\",\"email\":\"$S1_EMAIL\",\"password\":\"$PW\"}")"
 check "duplicate email error code" EMAIL_TAKEN "$(jqr '.error.code')"
 check "login valid" 200 "$(req POST /api/auth/login '' "{\"email\":\"$S1_EMAIL\",\"password\":\"$PW\"}")"
-check "login returns token" true "$([ -n "$(jqr '.token')" ] && [ "$(jqr '.token')" != "null" ] && echo true || echo false)"
+check "login returns token" true "$([[ -n "$(jqr '.token')" ]] && [[ "$(jqr '.token')" != "null" ]] && echo true || echo false)"
 check "login bad password rejected" 401 "$(req POST /api/auth/login '' "{\"email\":\"$S1_EMAIL\",\"password\":\"WrongPass999\"}")"
 check "bad login error code" INVALID_CREDENTIALS "$(jqr '.error.code')"
 check "login unknown email rejected" 401 "$(req POST /api/auth/login '' "{\"email\":\"ghost.$RUN@example.com\",\"password\":\"$PW\"}")"
@@ -146,7 +146,7 @@ check "admin stats accessible" 200 "$(req GET /api/admin/stats "$ADMIN_TOKEN")"
 req GET /api/admin/stats "$ADMIN_TOKEN" >/dev/null
 USERS_COUNT="$(jqr '.stats.users')"
 COURSES_COUNT="$(jqr '.stats.courses')"
-check "admin sees users and courses counts" true "$([ "$USERS_COUNT" -ge 6 ] && [ "$COURSES_COUNT" -ge 4 ] && echo true || echo false)"
+check "admin sees users and courses counts" true "$([[ "$USERS_COUNT" -ge 6 ]] && [[ "$COURSES_COUNT" -ge 4 ]] && echo true || echo false)"
 check "admin lists all courses" 200 "$(req GET /api/admin/courses "$ADMIN_TOKEN")"
 check "unknown API route is 404" 404 "$(req GET /api/does-not-exist)"
 
@@ -187,7 +187,7 @@ check "/api/metrics not reachable via nginx" 404 "$(req GET /api/metrics)"
 check "/api/health not proxied via nginx" 404 "$(req GET /api/health)"
 
 # --- optional: backend /metrics direct (compose only) ---
-if [ "${2:-}" != "" ]; then
+if [[ "${2:-}" != "" ]]; then
   curl -s "$2" > /tmp/smoke_metrics.txt
   for metric in http_requests_total http_request_duration_seconds_bucket http_request_duration_seconds_sum logins_total enrollments_total process_cpu_user_seconds_total; do
     if grep -q "^$metric" /tmp/smoke_metrics.txt; then PASS=$((PASS+1)); echo "PASS  backend /metrics exposes $metric"; else FAIL=$((FAIL+1)); echo "FAIL  backend /metrics missing $metric"; fi
@@ -196,4 +196,4 @@ if [ "${2:-}" != "" ]; then
 fi
 
 echo "== RESULT: $PASS passed, $FAIL failed =="
-[ "$FAIL" -eq 0 ]
+[[ "$FAIL" -eq 0 ]]

@@ -68,7 +68,8 @@ This document records the security controls implemented in the project, the DevS
 
 ## 2. SonarQube Cloud results
 
-- Organization: `haseeb044`; project key from `SONAR_PROJECT_KEY`; scanner: SonarScanner CLI 8.5.0.16571.
+- Organization: `haseeb044`; project key from `SONAR_PROJECT_KEY` (`lms-devops`, display name "LearnHub LMS");
+  scanner: SonarScanner CLI 8.5.0.16571, **only the `lms-devops` project is the official CI-analyzed project**.
 - Coverage comes from real unit tests: backend `node --test --experimental-test-coverage` (lcov) and frontend
   Vitest v8 coverage (lcov), merged by SonarQube Cloud.
 - Final analysis: **Quality gate: OK** - new code reliability A, security A, maintainability A,
@@ -80,6 +81,28 @@ This document records the security controls implemented in the project, the DevS
   | javascript:S9383 | `frontend/src/pages/Landing.jsx` | Floating promise in `useEffect` | marked with `void loadFeatured()` |
   | javascript:S8786 | `frontend/src/utils.js` | Super-linear regex in email validation | replaced with dot-separated label regex without nested quantifiers |
   | javascript:S8786 | `backend/src/middleware/metrics.js` | Regex used for trailing-slash trimming | replaced with `endsWith('/')`/`slice` |
+
+- **Duplicate project cleanup (2026-12-18):** SonarCloud also contained a second, auto-created project
+  `Haseeb044_lms-devops` (display name "lms-devops") produced by Automatic Analysis. It analyzed the whole
+  repository (shell, Ansible, Terraform, GitHub Actions, Dockerfiles) with the default profile, could not
+  receive LCOV coverage (so Coverage showed "-") and therefore failed the gate on `new_security_rating`.
+  The CI project `lms-devops` is the one that receives coverage (96.6 %) and passes the gate. The duplicate
+  project was removed. The findings it raised were nevertheless reviewed and fixed in the repository:
+  | Rule | Area | Fix |
+  | --- | --- | --- |
+  | shell:S7688 | `scripts/*.sh`, `ansible/*.sh` | converted `[ ... ]` tests to bash `[[ ... ]]` |
+  | ansible:S2612 | `ansible/roles/*` | file/dir modes tightened to `0640`/`0750`/`0600`/`0700` with explicit `root`/`ubuntu` ownership (no "others" permissions) |
+  | docker:S6505, githubactions:S6505 | Dockerfiles, CI | `npm ci --ignore-scripts` (+ explicit `npm rebuild bcrypt` where the prebuilt binary is needed) |
+  | githubactions:S7637 | CI | `docker/*` actions pinned to full commit SHAs |
+  | githubactions:S6506 | CI | downloads use `curl --proto '=https' --tlsv1.2` |
+  | githubactions:S7636 | CI | Docker Hub push reads the username from `env:` instead of expanding a secret inside `run:` |
+  | githubactions:S8541/S8544 | CI | `selenium-tests/requirements.txt` is now a universal hashed lock (generated with `uv pip compile --generate-hashes`), installed with `pip install --require-hashes --only-binary :all:` |
+  | jssecurity:S8476 | `frontend/src/api.js` | `normalizeApiPath()` allowlists same-origin relative `/api` paths and rejects `..`, `//` and absolute URLs before `fetch()` |
+  | shell:S5332, githubactions:S5332 | HTTP health check / local URL echo | reviewed as accepted risk AR-4 (HTTP-only by design); annotated `# NOSONAR` with justification |
+  | terraform:S6329 | `terraform/compute.tf` | accepted design: the EC2 host is intentionally internet-facing behind the security group (Elastic IP, `map_public_ip_on_launch = false`, IMDSv2 required, DB never exposed); no code change to avoid replacing the running instance |
+- `.sonarcloud.properties` mirrors the CI analysis scope (`frontend/src`, `backend/src`) for Automatic Analysis,
+  should it ever be re-enabled; CI coverage is verified by a dedicated pipeline step that queries the
+  SonarCloud API for the `coverage` measure of the `main` branch.
 
 ## 3. Trivy results
 

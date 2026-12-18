@@ -97,7 +97,9 @@
 - name: Install systemd unit that exposes Grafana on the host (30030)
   ansible.builtin.copy:
     dest: /etc/systemd/system/learnhub-portforward-grafana.service
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
     content: |
       [Unit]
       Description=LearnHub port-forward Grafana NodePort {{ grafana_node_port }} -> svc/{{ helm_release_name }}-grafana:80
@@ -126,7 +128,9 @@
 - name: Install systemd unit that exposes Prometheus on the host (30090)
   ansible.builtin.copy:
     dest: /etc/systemd/system/learnhub-portforward-prometheus.service
-    mode: "0644"
+    owner: root
+    group: root
+    mode: "0640"
     content: |
       [Unit]
       Description=LearnHub port-forward Prometheus NodePort {{ prometheus_node_port }} -> svc/{{ helm_release_name }}-prometheus:9090

@@ -1,5 +1,10 @@
 const TOKEN_KEY = 'learnhub_token';
 
+// API paths are always same-origin relative paths under /api. Restricting them to
+// a conservative character set and rejecting dot-segments / protocol-relative
+// forms prevents the client request helper from being pointed at another host.
+const SAFE_API_PATH = /^\/[A-Za-z0-9_\-./?=&%+]*$/;
+
 export function getToken() {
   try {
     return localStorage.getItem(TOKEN_KEY);
@@ -27,14 +32,23 @@ export class ApiError extends Error {
   }
 }
 
+export function normalizeApiPath(path) {
+  const value = typeof path === 'string' ? path : '';
+  if (!SAFE_API_PATH.test(value) || value.startsWith('//') || value.includes('..')) {
+    throw new ApiError(0, 'INVALID_PATH', 'Invalid API path');
+  }
+  return value;
+}
+
 export async function api(path, { method = 'GET', body, token = getToken() } = {}) {
+  const safePath = normalizeApiPath(path);
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
 
   let res;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`/api${safePath}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
