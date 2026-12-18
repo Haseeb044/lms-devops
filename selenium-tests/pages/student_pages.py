@@ -63,19 +63,22 @@ class GradesPage(PageWithNavbar):
         return self
 
     def rows(self):
-        result = []
-        for row in self.elements("grade-row"):
-            cells = row.find_elements("css selector", "td")
-            result.append(
-                {
-                    "course": cells[0].text.strip(),
-                    "teacher": cells[1].text.strip(),
-                    "score": cells[2].text.strip(),
-                    "feedback": cells[3].text.strip(),
-                    "updated": cells[4].text.strip(),
-                }
-            )
-        return result
+        def _read():
+            result = []
+            for row in self.elements("grade-row"):
+                cells = row.find_elements("css selector", "td")
+                result.append(
+                    {
+                        "course": cells[0].text.strip(),
+                        "teacher": cells[1].text.strip(),
+                        "score": cells[2].text.strip(),
+                        "feedback": cells[3].text.strip(),
+                        "updated": cells[4].text.strip(),
+                    }
+                )
+            return result
+
+        return self.retry_stale(_read)
 
     def row_for_course(self, course_title):
         for row in self.rows():

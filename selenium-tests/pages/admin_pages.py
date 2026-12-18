@@ -107,10 +107,13 @@ class AdminCoursesPage(PageWithNavbar):
         return self
 
     def course_titles(self):
-        titles = []
-        for row in self.elements("admin-course-row"):
-            titles.append(row.find_elements(By.CSS_SELECTOR, "td")[0].text.strip())
-        return titles
+        def _read():
+            titles = []
+            for row in self.elements("admin-course-row"):
+                titles.append(row.find_elements(By.CSS_SELECTOR, "td")[0].text.strip())
+            return titles
+
+        return self.retry_stale(_read)
 
     def wait_for_course(self, title):
         self.wait_until(lambda d: title in self.course_titles(), message=f"Course '{title}' not listed for admin")

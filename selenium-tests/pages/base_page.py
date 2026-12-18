@@ -1,3 +1,4 @@
+import time
 from urllib.parse import urlparse
 
 from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
@@ -60,8 +61,17 @@ class BasePage:
         self.wait(timeout).until(EC.url_contains(fragment))
 
     def wait_until(self, predicate, timeout=None, message="Condition was not met"):
+        def _safe_predicate(d):
+            # A re-rendered table/list (for example after an admin action reloads the
+            # page data) can replace elements while the predicate is reading them.
+            # Treat a stale element as "not ready yet" and keep polling.
+            try:
+                return predicate(d)
+            except StaleElementReferenceException:
+                return False
+
         try:
-            return self.wait(timeout).until(lambda d: predicate(d))
+            return self.wait(timeout).until(_safe_predicate)
         except TimeoutException as exc:
             raise AssertionError(f"{message} (current url: {self.driver.current_url})") from exc
 
@@ -100,10 +110,10 @@ class BasePage:
         return self.driver.find_elements(By.CSS_SELECTOR, tid(testid))
 
     def texts(self, testid):
-        return [el.text.strip() for el in self.elements(testid)]
+        return self.retry_stale(lambda: [el.text.strip() for el in self.elements(testid)])
 
     def texts_by_css(self, selector):
-        return [el.text.strip() for el in self.driver.find_elements(By.CSS_SELECTOR, selector)]
+        return self.retry_stale(lambda: [el.text.strip() for el in self.driver.find_elements(By.CSS_SELECTOR, selector)])
 
     def wait_text(self, testid, expected, timeout=None):
         self.wait(timeout).until(lambda d: expected in self.text_of(testid, timeout))
@@ -112,11 +122,12 @@ class BasePage:
     def wait_text_contains(self, testid, expected, timeout=None):
         return self.wait_text(testid, expected, timeout)
 
-    def retry_stale(self, fn, attempts=5):
+    def retry_stale(self, fn, attempts=6):
         last_error = None
         for _ in range(attempts):
             try:
                 return fn()
             except StaleElementReferenceException as exc:  # pragma: no cover - timing helper
                 last_error = exc
+                time.sleep(0.25)
         raise last_error

@@ -22,10 +22,14 @@ class TeacherDashboardPage(PageWithNavbar):
 
     def course_titles(self):
         self.wait_loaded()
-        titles = []
-        for row in self.elements("teacher-course-row"):
-            titles.append(row.find_elements("css selector", "td")[0].text.strip())
-        return titles
+
+        def _read():
+            titles = []
+            for row in self.elements("teacher-course-row"):
+                titles.append(row.find_elements("css selector", "td")[0].text.strip())
+            return titles
+
+        return self.retry_stale(_read)
 
     def row_for(self, title):
         self.wait_until(
